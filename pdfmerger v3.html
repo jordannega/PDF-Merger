@@ -1,0 +1,755 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>PDF Merger</title>
+<script src="https://unpkg.com/pdf-lib@1.17.1/dist/pdf-lib.min.js"></script>
+<script src="https://unpkg.com/pdfjs-dist@3.11.174/build/pdf.min.js"></script>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: #030712;
+    color: #f3f4f6;
+    min-height: 100vh;
+  }
+  .wrap { max-width: 1280px; margin: 0 auto; padding: 24px; }
+  header { display: flex; align-items: flex-start; justify-content: space-between; margin-bottom: 32px; gap: 16px; flex-wrap: wrap; }
+  h1 { font-size: 2.25rem; font-weight: 900; margin: 0; letter-spacing: -0.02em; }
+  h1 span { color: #818cf8; }
+  .sub { color: #9ca3af; font-size: 0.875rem; margin-top: 4px; }
+  .right { display: flex; flex-direction: column; align-items: flex-end; gap: 12px; }
+  .filename {
+    display: flex; align-items: center; gap: 6px;
+    background: #111827; border: 1px solid #374151; border-radius: 8px;
+    padding: 6px 10px; min-width: 280px;
+  }
+  .filename input {
+    background: transparent; border: none; outline: none;
+    color: #f3f4f6; font: inherit; font-size: 0.9rem;
+    flex: 1; min-width: 0;
+  }
+  .filename .ext { color: #6b7280; font-size: 0.9rem; font-family: monospace; }
+  .filename:focus-within { border-color: #818cf8; box-shadow: 0 0 0 3px rgba(99,102,241,0.15); }
+  .actions { display: flex; gap: 8px; }
+  button {
+    font: inherit; cursor: pointer; border-radius: 8px;
+    padding: 8px 16px; transition: all 0.15s;
+  }
+  button:disabled { opacity: 0.4; cursor: not-allowed; }
+  .btn-ghost { background: transparent; border: 1px solid #374151; color: #f3f4f6; }
+  .btn-ghost:hover:not(:disabled) { background: #1f2937; }
+  .btn-primary {
+    background: #6366f1; border: none; color: white; font-weight: 600;
+    padding: 8px 20px; box-shadow: 0 10px 15px -3px rgba(99,102,241,0.2);
+  }
+  .btn-primary:hover:not(:disabled) { background: #4f46e5; }
+  .dropzone {
+    display: block; cursor: pointer; border-radius: 16px;
+    border: 2px dashed #374151; padding: 48px 24px; text-align: center;
+    background: rgba(17,24,39,0.5); transition: all 0.15s;
+  }
+  .dropzone.drag { border-color: #818cf8; background: rgba(99,102,241,0.1); }
+  .dropzone:hover { border-color: #4b5563; }
+  .dropzone .icon { font-size: 3rem; margin-bottom: 12px; }
+  .dropzone p { margin: 4px 0; font-size: 1.125rem; font-weight: 500; }
+  .dropzone .hint { color: #6b7280; font-size: 0.875rem; font-weight: 400; }
+  input[type=file] { display: none; }
+  .grid {
+    margin-top: 32px;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+    gap: 16px;
+  }
+  .page-card {
+    position: relative;
+    background: #111827;
+    border: 2px solid #1f2937;
+    border-radius: 12px;
+    overflow: hidden;
+    box-shadow: 0 1px 2px rgba(0,0,0,0.3);
+    transition: box-shadow 0.15s, border-color 0.15s, transform 0.1s;
+  }
+  .page-card:hover { box-shadow: 0 10px 20px -5px rgba(99,102,241,0.25); border-color: #374151; }
+  .page-card.dragging { opacity: 0.4; }
+  .page-card.drop-target { border-color: #818cf8; background: rgba(99,102,241,0.08); }
+  .page-num {
+    position: absolute; top: 8px; left: 8px; z-index: 2;
+    background: rgba(0,0,0,0.75); font-size: 0.7rem; font-family: monospace;
+    padding: 2px 8px; border-radius: 4px;
+  }
+  .card-actions {
+    position: absolute; top: 8px; right: 8px; z-index: 2;
+    display: flex; gap: 4px;
+    opacity: 0; transition: opacity 0.15s;
+  }
+  .page-card:hover .card-actions { opacity: 1; }
+  .icon-btn {
+    background: rgba(0,0,0,0.75); color: white; border: none;
+    border-radius: 50%; width: 26px; height: 26px; padding: 0;
+    font-size: 0.75rem; line-height: 1; display: flex;
+    align-items: center; justify-content: center; cursor: pointer;
+    transition: background 0.15s;
+  }
+  .icon-btn:hover { background: rgba(0,0,0,0.95); }
+  .icon-btn.remove { background: rgba(239,68,68,0.9); }
+  .icon-btn.remove:hover { background: rgb(239,68,68); }
+  .icon-btn.search { background: rgba(99,102,241,0.9); }
+  .icon-btn.search:hover { background: rgb(99,102,241); }
+  .drag-handle { cursor: grab; user-select: none; }
+  .drag-handle:active { cursor: grabbing; }
+  .thumb-frame {
+    aspect-ratio: 1 / 1.414;
+    background: #1f2937;
+    overflow: hidden;
+    pointer-events: none;
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .thumb-frame canvas {
+    max-width: 100%;
+    max-height: 100%;
+    display: block;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.4);
+  }
+  .thumb-frame .loading {
+    color: #4b5563; font-size: 0.7rem; text-align: center; padding: 8px;
+  }
+  .page-meta {
+    padding: 8px 10px; font-size: 0.7rem; color: #9ca3af;
+    border-top: 1px solid #1f2937;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .empty-hint { text-align: center; color: #4b5563; margin-top: 24px; font-size: 0.875rem; grid-column: 1 / -1; }
+  .error { background: #7f1d1d; color: #fecaca; padding: 12px 16px; border-radius: 8px; margin-top: 16px; font-size: 0.875rem; display: none; }
+  .error.show { display: block; }
+
+  /* ----- Preview modal ----- */
+  .modal {
+    position: fixed; inset: 0; z-index: 1000;
+    background: rgba(0,0,0,0.85);
+    backdrop-filter: blur(4px);
+    display: none;
+    align-items: center; justify-content: center;
+    padding: 32px;
+  }
+  .modal.show { display: flex; }
+  .modal-inner {
+    position: relative;
+    width: min(900px, 100%);
+    height: 100%;
+    max-height: calc(100vh - 64px);
+    display: flex;
+    flex-direction: column;
+    background: #0b1220;
+    border: 1px solid #1f2937;
+    border-radius: 16px;
+    overflow: hidden;
+  }
+  .modal-header {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 12px 16px; border-bottom: 1px solid #1f2937;
+    background: #0f172a;
+    flex-shrink: 0;
+  }
+  .modal-title {
+    font-size: 0.875rem; color: #d1d5db;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .modal-title strong { color: #f3f4f6; }
+  .modal-tools { display: flex; gap: 6px; align-items: center; }
+  .modal-tool {
+    background: #1f2937; border: 1px solid #374151; color: #f3f4f6;
+    border-radius: 6px; padding: 4px 10px; font-size: 0.8rem;
+    cursor: pointer; transition: all 0.15s;
+  }
+  .modal-tool:hover { background: #374151; }
+  .modal-close {
+    background: #ef4444; border: none; color: white;
+    border-radius: 6px; padding: 4px 12px; font-size: 0.8rem;
+    cursor: pointer; font-weight: 600;
+  }
+  .modal-close:hover { background: #dc2626; }
+  .modal-body {
+    flex: 1; overflow: auto; padding: 16px;
+    display: flex; align-items: flex-start; justify-content: center;
+    background: #030712;
+  }
+  .modal-body canvas {
+    display: block;
+    background: white;
+    box-shadow: 0 4px 20px rgba(0,0,0,0.5);
+    border-radius: 4px;
+    max-width: 100%;
+    height: auto;
+  }
+  .modal-body .loading {
+    color: #6b7280; font-size: 0.9rem; padding: 40px;
+    text-align: center;
+  }
+  @media (max-width: 640px) {
+    .modal { padding: 0; }
+    .modal-inner { border-radius: 0; max-height: 100vh; height: 100vh; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>PDF <span>Merger</span></h1>
+      <p class="sub">Drop PDFs, drag to reorder, merge. All in your browser.</p>
+    </div>
+    <div class="right">
+      <label class="filename" title="Output filename">
+        <input id="filenameInput" type="text" value="merged" spellcheck="false" />
+        <span class="ext">.pdf</span>
+      </label>
+      <div class="actions">
+        <button id="clearBtn" class="btn-ghost" disabled>Clear</button>
+        <button id="mergeBtn" class="btn-primary" disabled>Merge</button>
+      </div>
+    </div>
+  </header>
+
+  <div id="errorBox" class="error"></div>
+
+  <label id="dropzone" class="dropzone">
+    <input type="file" id="fileInput" accept="application/pdf" multiple />
+    <div class="icon">📄</div>
+    <p>Drop PDFs here or click to browse</p>
+    <p class="hint">Everything stays on your device</p>
+  </label>
+
+  <div id="grid" class="grid"></div>
+</div>
+
+<!-- Preview modal -->
+<div id="previewModal" class="modal" role="dialog" aria-modal="true">
+  <div class="modal-inner">
+    <div class="modal-header">
+      <div class="modal-title" id="modalTitle">Preview</div>
+      <div class="modal-tools">
+        <button class="modal-tool" id="zoomOutBtn" title="Zoom out">−</button>
+        <span class="modal-tool" id="zoomLabel" style="cursor:default; min-width:56px; text-align:center;">100%</span>
+        <button class="modal-tool" id="zoomInBtn" title="Zoom in">+</button>
+        <button class="modal-tool" id="fitBtn" title="Fit to width">Fit</button>
+        <button class="modal-close" id="modalCloseBtn">Close</button>
+      </div>
+    </div>
+    <div class="modal-body" id="modalBody">
+      <div class="loading">Loading…</div>
+    </div>
+  </div>
+</div>
+
+<script>
+(async function () {
+  "use strict";
+
+  if (typeof PDFLib === "undefined" || !PDFLib.PDFDocument) {
+    document.getElementById("errorBox").textContent =
+      "Failed to load pdf-lib from CDN. Check your internet connection.";
+    document.getElementById("errorBox").classList.add("show");
+    return;
+  }
+  if (typeof pdfjsLib === "undefined") {
+    document.getElementById("errorBox").textContent =
+      "Failed to load pdf.js from CDN. Check your internet connection.";
+    document.getElementById("errorBox").classList.add("show");
+    return;
+  }
+
+  const PDFDocument = PDFLib.PDFDocument;
+  pdfjsLib.GlobalWorkerOptions.workerSrc =
+    "https://unpkg.com/pdfjs-dist@3.11.174/build/pdf.worker.min.js";
+
+  let pages = [];   // { id, fileName, pdfBytes, pageIndex, canvas }
+  let idCounter = 0;
+  let dragSourceId = null;
+
+  // Preview modal state
+  let previewState = {
+    page: null,
+    pdf: null,
+    baseViewport: null, // viewport at scale 1
+    zoom: 1,
+    fitScale: 1,        // scale needed for "fit width"
+    renderTask: null,
+    renderToken: 0,
+  };
+
+  const grid = document.getElementById("grid");
+  const fileInput = document.getElementById("fileInput");
+  const dropzone = document.getElementById("dropzone");
+  const clearBtn = document.getElementById("clearBtn");
+  const mergeBtn = document.getElementById("mergeBtn");
+  const errorBox = document.getElementById("errorBox");
+  const filenameInput = document.getElementById("filenameInput");
+
+  const modal = document.getElementById("previewModal");
+  const modalBody = document.getElementById("modalBody");
+  const modalTitle = document.getElementById("modalTitle");
+  const modalCloseBtn = document.getElementById("modalCloseBtn");
+  const zoomInBtn = document.getElementById("zoomInBtn");
+  const zoomOutBtn = document.getElementById("zoomOutBtn");
+  const zoomLabel = document.getElementById("zoomLabel");
+  const fitBtn = document.getElementById("fitBtn");
+
+  function showError(msg) {
+    errorBox.textContent = msg;
+    errorBox.classList.add("show");
+    setTimeout(() => errorBox.classList.remove("show"), 6000);
+  }
+
+  function sanitizeFilename(name) {
+    const trimmed = name.trim().replace(/\.pdf$/i, "").replace(/[<>:"/\\|?*\x00-\x1f]/g, "");
+    return trimmed || "merged";
+  }
+
+  async function renderThumbnail(bytes, pageIndex) {
+    const pdf = await pdfjsLib.getDocument({ data: bytes.slice(0) }).promise;
+    const page = await pdf.getPage(pageIndex + 1);
+    const viewport = page.getViewport({ scale: 1 });
+    const targetWidth = 360;
+    const scale = targetWidth / viewport.width;
+    const scaledViewport = page.getViewport({ scale });
+    const canvas = document.createElement("canvas");
+    canvas.width = scaledViewport.width;
+    canvas.height = scaledViewport.height;
+    const ctx = canvas.getContext("2d");
+    await page.render({ canvasContext: ctx, viewport: scaledViewport }).promise;
+    return canvas;
+  }
+
+  async function handleFiles(fileList) {
+    const files = Array.from(fileList).filter(
+      (f) => f.type === "application/pdf" || /\.pdf$/i.test(f.name)
+    );
+    if (!files.length) {
+      showError("No PDF files detected. Please drop PDF files only.");
+      return;
+    }
+
+    for (const file of files) {
+      try {
+        const bytes = await file.arrayBuffer();
+        const pdf = await PDFDocument.load(bytes, { ignoreEncryption: true });
+        const count = pdf.getPageCount();
+
+        for (let i = 0; i < count; i++) {
+          const entry = {
+            id: "page-" + idCounter++,
+            fileName: file.name,
+            pdfBytes: bytes,
+            pageIndex: i,
+            canvas: null,
+          };
+          pages.push(entry);
+          render();
+
+          try {
+            const canvas = await renderThumbnail(bytes, i);
+            entry.canvas = canvas;
+            render();
+          } catch (thumbErr) {
+            console.warn("Thumbnail failed for", file.name, i, thumbErr);
+          }
+        }
+      } catch (err) {
+        console.error("Failed to load", file.name, err);
+        showError("Failed to load " + file.name + ": " + err.message);
+      }
+    }
+  }
+
+  function render() {
+    grid.innerHTML = "";
+
+    if (pages.length === 0) {
+      const hint = document.createElement("div");
+      hint.className = "empty-hint";
+      hint.textContent = "No pages yet — drop a PDF above to get started.";
+      grid.appendChild(hint);
+    }
+
+    pages.forEach((page, index) => {
+      const card = document.createElement("div");
+      card.className = "page-card";
+      card.dataset.id = page.id;
+      card.draggable = true;
+
+      const num = document.createElement("div");
+      num.className = "page-num";
+      num.textContent = String(index + 1);
+      card.appendChild(num);
+
+      // Action buttons group (search + remove)
+      const actions = document.createElement("div");
+      actions.className = "card-actions";
+
+      const searchBtn = document.createElement("button");
+      searchBtn.className = "icon-btn search";
+      searchBtn.innerHTML = "🔍";
+      searchBtn.title = "Preview page";
+      searchBtn.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        openPreview(page);
+      });
+      actions.appendChild(searchBtn);
+
+      const removeBtn = document.createElement("button");
+      removeBtn.className = "icon-btn remove";
+      removeBtn.textContent = "✕";
+      removeBtn.title = "Remove page";
+      removeBtn.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        pages = pages.filter((x) => x.id !== page.id);
+        render();
+      });
+      actions.appendChild(removeBtn);
+
+      card.appendChild(actions);
+
+      const handle = document.createElement("div");
+      handle.className = "drag-handle";
+      const frame = document.createElement("div");
+      frame.className = "thumb-frame";
+
+      if (page.canvas) {
+        frame.appendChild(page.canvas);
+      } else {
+        const loading = document.createElement("div");
+        loading.className = "loading";
+        loading.textContent = "Rendering…";
+        frame.appendChild(loading);
+      }
+
+      handle.appendChild(frame);
+      card.appendChild(handle);
+
+      const meta = document.createElement("div");
+      meta.className = "page-meta";
+      meta.textContent = page.fileName + " · p" + (page.pageIndex + 1);
+      card.appendChild(meta);
+
+      card.addEventListener("dragstart", (e) => {
+        dragSourceId = page.id;
+        card.classList.add("dragging");
+        e.dataTransfer.effectAllowed = "move";
+        try { e.dataTransfer.setData("text/plain", page.id); } catch (_) {}
+      });
+
+      card.addEventListener("dragend", () => {
+        dragSourceId = null;
+        card.classList.remove("dragging");
+        grid.querySelectorAll(".page-card").forEach((c) =>
+          c.classList.remove("drop-target")
+        );
+      });
+
+      card.addEventListener("dragover", (e) => {
+        if (!dragSourceId || dragSourceId === page.id) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "move";
+        card.classList.add("drop-target");
+      });
+
+      card.addEventListener("dragleave", () => {
+        card.classList.remove("drop-target");
+      });
+
+      card.addEventListener("drop", (e) => {
+        e.preventDefault();
+        card.classList.remove("drop-target");
+        if (!dragSourceId || dragSourceId === page.id) return;
+
+        const fromIdx = pages.findIndex((p) => p.id === dragSourceId);
+        const toIdx = pages.findIndex((p) => p.id === page.id);
+        if (fromIdx === -1 || toIdx === -1) return;
+
+        const [moved] = pages.splice(fromIdx, 1);
+        pages.splice(toIdx, 0, moved);
+        dragSourceId = null;
+        render();
+      });
+
+      grid.appendChild(card);
+    });
+
+    clearBtn.disabled = pages.length === 0;
+    mergeBtn.disabled = pages.length === 0;
+    mergeBtn.textContent = pages.length
+      ? "Merge " + pages.length + " page" + (pages.length === 1 ? "" : "s")
+      : "Merge";
+  }
+
+  // ---------- Preview modal ----------
+  function openPreview(page) {
+    previewState.page = page;
+    previewState.pdf = null;
+    previewState.baseViewport = null;
+    previewState.zoom = 1;
+    previewState.fitScale = 1;
+    previewState.renderToken++;
+    modalTitle.innerHTML =
+      '<strong>' + escapeHtml(page.fileName) + "</strong> · page " + (page.pageIndex + 1);
+    modal.classList.add("show");
+    modalBody.innerHTML = '<div class="loading">Loading preview…</div>';
+    document.body.style.overflow = "hidden";
+
+    // Load the source PDF for preview
+    pdfjsLib
+      .getDocument({ data: page.pdfBytes.slice(0) })
+      .promise.then((pdf) => {
+        previewState.pdf = pdf;
+        return pdf.getPage(page.pageIndex + 1);
+      })
+      .then((pdfPage) => {
+        previewState.pdfPage = pdfPage;
+        previewState.baseViewport = pdfPage.getViewport({ scale: 1 });
+        computeFitScale();
+        previewState.zoom = previewState.fitScale;
+        renderPreview();
+      })
+      .catch((err) => {
+        console.error(err);
+        modalBody.innerHTML =
+          '<div class="loading" style="color:#fca5a5;">Failed to load preview: ' +
+          escapeHtml(err.message) +
+          "</div>";
+      });
+  }
+
+  function computeFitScale() {
+    if (!previewState.baseViewport) return;
+    // Modal body width minus padding
+    const available = modalBody.clientWidth - 32;
+    // Leave some margin for zoom >1 or tall pages
+    const vp = previewState.baseViewport;
+    previewState.fitScale = Math.max(0.1, available / vp.width);
+  }
+
+  async function renderPreview() {
+    if (!previewState.pdfPage || !previewState.baseViewport) return;
+
+    const token = ++previewState.renderToken;
+    const vp = previewState.baseViewport;
+    const scale = previewState.zoom;
+    const scaledViewport = previewState.pdfPage.getViewport({ scale });
+
+    // Cancel any in-flight render
+    if (previewState.renderTask) {
+      try { previewState.renderTask.cancel(); } catch (_) {}
+      previewState.renderTask = null;
+    }
+
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.floor(scaledViewport.width);
+    canvas.height = Math.floor(scaledViewport.height);
+    const ctx = canvas.getContext("2d");
+
+    // Swap into DOM after render completes to avoid flicker
+    const renderTask = previewState.pdfPage.render({
+      canvasContext: ctx,
+      viewport: scaledViewport,
+    });
+    previewState.renderTask = renderTask;
+
+    try {
+      await renderTask.promise;
+      if (token !== previewState.renderToken) return; // stale
+      modalBody.innerHTML = "";
+      modalBody.appendChild(canvas);
+      updateZoomLabel();
+    } catch (err) {
+      if (err && err.name === "RenderingCancelledException") return;
+      console.error(err);
+    }
+  }
+
+  function updateZoomLabel() {
+    zoomLabel.textContent = Math.round(previewState.zoom * 100) + "%";
+  }
+
+  function closePreview() {
+    modal.classList.remove("show");
+    document.body.style.overflow = "";
+    previewState.renderToken++;
+    if (previewState.renderTask) {
+      try { previewState.renderTask.cancel(); } catch (_) {}
+      previewState.renderTask = null;
+    }
+    modalBody.innerHTML = "";
+    previewState.page = null;
+    previewState.pdf = null;
+    previewState.pdfPage = null;
+  }
+
+  function zoomBy(factor) {
+    if (!previewState.baseViewport) return;
+    previewState.zoom = Math.max(0.25, Math.min(6, previewState.zoom * factor));
+    renderPreview();
+  }
+
+  // Zoom with scroll wheel inside modal body (ctrl or normal — both work)
+  modalBody.addEventListener(
+    "wheel",
+    (e) => {
+      if (!modal.classList.contains("show")) return;
+      if (!previewState.baseViewport) return;
+      // Use wheel like a zoom gesture
+      e.preventDefault();
+      const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
+      zoomBy(factor);
+    },
+    { passive: false }
+  );
+
+  // Drag-to-pan when zoomed in
+  let panning = false, panStartX = 0, panStartY = 0, panScrollX = 0, panScrollY = 0;
+  modalBody.addEventListener("mousedown", (e) => {
+    if (!previewState.baseViewport) return;
+    if (previewState.zoom <= previewState.fitScale + 0.01) return;
+    panning = true;
+    panStartX = e.pageX;
+    panStartY = e.pageY;
+    panScrollX = modalBody.scrollLeft;
+    panScrollY = modalBody.scrollTop;
+    modalBody.style.cursor = "grabbing";
+    e.preventDefault();
+  });
+  window.addEventListener("mousemove", (e) => {
+    if (!panning) return;
+    modalBody.scrollLeft = panScrollX - (e.pageX - panStartX);
+    modalBody.scrollTop = panScrollY - (e.pageY - panStartY);
+  });
+  window.addEventListener("mouseup", () => {
+    panning = false;
+    modalBody.style.cursor = "";
+  });
+
+  // Fit button
+  fitBtn.addEventListener("click", () => {
+    if (!previewState.baseViewport) return;
+    computeFitScale();
+    previewState.zoom = previewState.fitScale;
+    renderPreview();
+  });
+
+  zoomInBtn.addEventListener("click", () => zoomBy(1.25));
+  zoomOutBtn.addEventListener("click", () => zoomBy(0.8));
+  modalCloseBtn.addEventListener("click", closePreview);
+  modal.addEventListener("click", (e) => {
+    if (e.target === modal) closePreview();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (!modal.classList.contains("show")) return;
+    if (e.key === "Escape") closePreview();
+    else if (e.key === "+" || e.key === "=") zoomBy(1.25);
+    else if (e.key === "-") zoomBy(0.8);
+    else if (e.key === "0") fitBtn.click();
+  });
+
+  // Recompute fit when window resizes while modal open
+  window.addEventListener("resize", () => {
+    if (!modal.classList.contains("show")) return;
+    if (!previewState.baseViewport) return;
+    // Keep current zoom; only update fitScale
+    computeFitScale();
+  });
+
+  // ---------- Merge & download ----------
+  async function mergeAndDownload() {
+    if (!pages.length) return;
+    const originalLabel = mergeBtn.textContent;
+    mergeBtn.disabled = true;
+    mergeBtn.textContent = "Merging…";
+
+    try {
+      const mergedPdf = await PDFDocument.create();
+      const cache = new Map();
+
+      for (const page of pages) {
+        let srcDoc = cache.get(page.fileName);
+        if (!srcDoc) {
+          srcDoc = await PDFDocument.load(page.pdfBytes, { ignoreEncryption: true });
+          cache.set(page.fileName, srcDoc);
+        }
+        const [copied] = await mergedPdf.copyPages(srcDoc, [page.pageIndex]);
+        mergedPdf.addPage(copied);
+      }
+
+      const bytes = await mergedPdf.save();
+      const blob = new Blob([bytes], { type: "application/pdf" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = sanitizeFilename(filenameInput.value) + ".pdf";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 3000);
+    } catch (err) {
+      console.error("Merge failed", err);
+      showError("Merge failed: " + err.message);
+    } finally {
+      mergeBtn.disabled = pages.length === 0;
+      mergeBtn.textContent = pages.length
+        ? "Merge " + pages.length + " page" + (pages.length === 1 ? "" : "s")
+        : originalLabel;
+    }
+  }
+
+  function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, (c) => ({
+      "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+    }[c]));
+  }
+
+  // ---------- Events ----------
+  fileInput.addEventListener("change", (e) => {
+    if (e.target.files && e.target.files.length) {
+      handleFiles(e.target.files);
+      e.target.value = "";
+    }
+  });
+
+  dropzone.addEventListener("dragover", (e) => {
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "copy";
+    dropzone.classList.add("drag");
+  });
+  dropzone.addEventListener("dragleave", () => dropzone.classList.remove("drag"));
+  dropzone.addEventListener("drop", (e) => {
+    e.preventDefault();
+    dropzone.classList.remove("drag");
+    if (e.dataTransfer.files && e.dataTransfer.files.length) {
+      handleFiles(e.dataTransfer.files);
+    }
+  });
+
+  clearBtn.addEventListener("click", () => {
+    pages = [];
+    render();
+  });
+
+  mergeBtn.addEventListener("click", mergeAndDownload);
+  filenameInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && pages.length) {
+      e.preventDefault();
+      mergeAndDownload();
+    }
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>

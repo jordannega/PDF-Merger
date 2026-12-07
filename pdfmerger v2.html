@@ -1,0 +1,459 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>PDF Merger</title>
+<script src="https://unpkg.com/pdf-lib@1.17.1/dist/pdf-lib.min.js"></script>
+<script src="https://unpkg.com/pdfjs-dist@3.11.174/build/pdf.min.js"></script>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: #030712;
+    color: #f3f4f6;
+    min-height: 100vh;
+  }
+  .wrap { max-width: 1280px; margin: 0 auto; padding: 24px; }
+  header { display: flex; align-items: flex-start; justify-content: space-between; margin-bottom: 32px; gap: 16px; flex-wrap: wrap; }
+  h1 { font-size: 2.25rem; font-weight: 900; margin: 0; letter-spacing: -0.02em; }
+  h1 span { color: #818cf8; }
+  .sub { color: #9ca3af; font-size: 0.875rem; margin-top: 4px; }
+  .right { display: flex; flex-direction: column; align-items: flex-end; gap: 12px; }
+  .filename {
+    display: flex; align-items: center; gap: 6px;
+    background: #111827; border: 1px solid #374151; border-radius: 8px;
+    padding: 6px 10px; min-width: 280px;
+  }
+  .filename input {
+    background: transparent; border: none; outline: none;
+    color: #f3f4f6; font: inherit; font-size: 0.9rem;
+    flex: 1; min-width: 0;
+  }
+  .filename .ext { color: #6b7280; font-size: 0.9rem; font-family: monospace; }
+  .filename:focus-within { border-color: #818cf8; box-shadow: 0 0 0 3px rgba(99,102,241,0.15); }
+  .actions { display: flex; gap: 8px; }
+  button {
+    font: inherit; cursor: pointer; border-radius: 8px;
+    padding: 8px 16px; transition: all 0.15s;
+  }
+  button:disabled { opacity: 0.4; cursor: not-allowed; }
+  .btn-ghost { background: transparent; border: 1px solid #374151; color: #f3f4f6; }
+  .btn-ghost:hover:not(:disabled) { background: #1f2937; }
+  .btn-primary {
+    background: #6366f1; border: none; color: white; font-weight: 600;
+    padding: 8px 20px; box-shadow: 0 10px 15px -3px rgba(99,102,241,0.2);
+  }
+  .btn-primary:hover:not(:disabled) { background: #4f46e5; }
+  .dropzone {
+    display: block; cursor: pointer; border-radius: 16px;
+    border: 2px dashed #374151; padding: 48px 24px; text-align: center;
+    background: rgba(17,24,39,0.5); transition: all 0.15s;
+  }
+  .dropzone.drag { border-color: #818cf8; background: rgba(99,102,241,0.1); }
+  .dropzone:hover { border-color: #4b5563; }
+  .dropzone .icon { font-size: 3rem; margin-bottom: 12px; }
+  .dropzone p { margin: 4px 0; font-size: 1.125rem; font-weight: 500; }
+  .dropzone .hint { color: #6b7280; font-size: 0.875rem; font-weight: 400; }
+  input[type=file] { display: none; }
+  .grid {
+    margin-top: 32px;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+    gap: 16px;
+  }
+  .page-card {
+    position: relative;
+    background: #111827;
+    border: 2px solid #1f2937;
+    border-radius: 12px;
+    overflow: hidden;
+    box-shadow: 0 1px 2px rgba(0,0,0,0.3);
+    transition: box-shadow 0.15s, border-color 0.15s, transform 0.1s;
+  }
+  .page-card:hover { box-shadow: 0 10px 20px -5px rgba(99,102,241,0.25); border-color: #374151; }
+  .page-card.dragging { opacity: 0.4; }
+  .page-card.drop-target { border-color: #818cf8; background: rgba(99,102,241,0.08); }
+  .page-num {
+    position: absolute; top: 8px; left: 8px; z-index: 2;
+    background: rgba(0,0,0,0.75); font-size: 0.7rem; font-family: monospace;
+    padding: 2px 8px; border-radius: 4px;
+  }
+  .remove-btn {
+    position: absolute; top: 8px; right: 8px; z-index: 2;
+    background: rgba(239,68,68,0.9); color: white; border: none;
+    border-radius: 50%; width: 24px; height: 24px; padding: 0;
+    font-size: 0.75rem; opacity: 0; transition: opacity 0.15s;
+    line-height: 1;
+  }
+  .page-card:hover .remove-btn { opacity: 1; }
+  .drag-handle { cursor: grab; user-select: none; }
+  .drag-handle:active { cursor: grabbing; }
+  .thumb-frame {
+    aspect-ratio: 1 / 1.414;
+    background: #1f2937;
+    overflow: hidden;
+    pointer-events: none;
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .thumb-frame canvas {
+    max-width: 100%;
+    max-height: 100%;
+    display: block;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.4);
+  }
+  .thumb-frame .loading {
+    color: #4b5563; font-size: 0.7rem; text-align: center; padding: 8px;
+  }
+  .page-meta {
+    padding: 8px 10px; font-size: 0.7rem; color: #9ca3af;
+    border-top: 1px solid #1f2937;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .empty-hint { text-align: center; color: #4b5563; margin-top: 24px; font-size: 0.875rem; grid-column: 1 / -1; }
+  .error { background: #7f1d1d; color: #fecaca; padding: 12px 16px; border-radius: 8px; margin-top: 16px; font-size: 0.875rem; display: none; }
+  .error.show { display: block; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>PDF <span>Merger</span></h1>
+      <p class="sub">Drop PDFs, drag to reorder, merge. All in your browser.</p>
+    </div>
+    <div class="right">
+      <label class="filename" title="Output filename">
+        <input id="filenameInput" type="text" value="merged" spellcheck="false" />
+        <span class="ext">.pdf</span>
+      </label>
+      <div class="actions">
+        <button id="clearBtn" class="btn-ghost" disabled>Clear</button>
+        <button id="mergeBtn" class="btn-primary" disabled>Merge</button>
+      </div>
+    </div>
+  </header>
+
+  <div id="errorBox" class="error"></div>
+
+  <label id="dropzone" class="dropzone">
+    <input type="file" id="fileInput" accept="application/pdf" multiple />
+    <div class="icon">📄</div>
+    <p>Drop PDFs here or click to browse</p>
+    <p class="hint">Everything stays on your device</p>
+  </label>
+
+  <div id="grid" class="grid"></div>
+</div>
+
+<script>
+(async function () {
+  "use strict";
+
+  // --- Verify libs loaded ---
+  if (typeof PDFLib === "undefined" || !PDFLib.PDFDocument) {
+    document.getElementById("errorBox").textContent =
+      "Failed to load pdf-lib from CDN. Check your internet connection.";
+    document.getElementById("errorBox").classList.add("show");
+    return;
+  }
+  if (typeof pdfjsLib === "undefined") {
+    document.getElementById("errorBox").textContent =
+      "Failed to load pdf.js from CDN. Check your internet connection.";
+    document.getElementById("errorBox").classList.add("show");
+    return;
+  }
+
+  const PDFDocument = PDFLib.PDFDocument;
+
+  // Configure pdf.js worker
+  pdfjsLib.GlobalWorkerOptions.workerSrc =
+    "https://unpkg.com/pdfjs-dist@3.11.174/build/pdf.worker.min.js";
+
+  // --- State ---
+  let pages = [];   // { id, fileName, pdfBytes, pageIndex, canvas }
+  let idCounter = 0;
+  let dragSourceId = null;
+
+  const grid = document.getElementById("grid");
+  const fileInput = document.getElementById("fileInput");
+  const dropzone = document.getElementById("dropzone");
+  const clearBtn = document.getElementById("clearBtn");
+  const mergeBtn = document.getElementById("mergeBtn");
+  const errorBox = document.getElementById("errorBox");
+  const filenameInput = document.getElementById("filenameInput");
+
+  function showError(msg) {
+    errorBox.textContent = msg;
+    errorBox.classList.add("show");
+    setTimeout(() => errorBox.classList.remove("show"), 6000);
+  }
+
+  function sanitizeFilename(name) {
+    const trimmed = name.trim().replace(/\.pdf$/i, "").replace(/[<>:"/\\|?*\x00-\x1f]/g, "");
+    return trimmed || "merged";
+  }
+
+  // --- Render a single page to a canvas via pdf.js ---
+  async function renderThumbnail(bytes, pageIndex) {
+    const pdf = await pdfjsLib.getDocument({ data: bytes.slice(0) }).promise;
+    const page = await pdf.getPage(pageIndex + 1);
+    const viewport = page.getViewport({ scale: 1 });
+
+    // Target ~360px wide thumbnail (crisp on 2x displays)
+    const targetWidth = 360;
+    const scale = targetWidth / viewport.width;
+    const scaledViewport = page.getViewport({ scale });
+
+    const canvas = document.createElement("canvas");
+    canvas.width = scaledViewport.width;
+    canvas.height = scaledViewport.height;
+    const ctx = canvas.getContext("2d");
+
+    await page.render({ canvasContext: ctx, viewport: scaledViewport }).promise;
+    return canvas;
+  }
+
+  // --- File handling ---
+  async function handleFiles(fileList) {
+    const files = Array.from(fileList).filter(
+      (f) => f.type === "application/pdf" || /\.pdf$/i.test(f.name)
+    );
+    if (!files.length) {
+      showError("No PDF files detected. Please drop PDF files only.");
+      return;
+    }
+
+    for (const file of files) {
+      try {
+        const bytes = await file.arrayBuffer();
+        // Validate + count pages with pdf-lib
+        const pdf = await PDFDocument.load(bytes, { ignoreEncryption: true });
+        const count = pdf.getPageCount();
+
+        for (let i = 0; i < count; i++) {
+          // Create placeholder entry immediately so UI updates fast
+          const entry = {
+            id: "page-" + idCounter++,
+            fileName: file.name,
+            pdfBytes: bytes,
+            pageIndex: i,
+            canvas: null,
+          };
+          pages.push(entry);
+          render();
+
+          // Render thumbnail asynchronously
+          try {
+            const canvas = await renderThumbnail(bytes, i);
+            entry.canvas = canvas;
+            render();
+          } catch (thumbErr) {
+            console.warn("Thumbnail failed for", file.name, i, thumbErr);
+            // Leave canvas null — placeholder stays
+          }
+        }
+      } catch (err) {
+        console.error("Failed to load", file.name, err);
+        showError("Failed to load " + file.name + ": " + err.message);
+      }
+    }
+  }
+
+  // --- Render ---
+  function render() {
+    grid.innerHTML = "";
+
+    if (pages.length === 0) {
+      const hint = document.createElement("div");
+      hint.className = "empty-hint";
+      hint.textContent = "No pages yet — drop a PDF above to get started.";
+      grid.appendChild(hint);
+    }
+
+    pages.forEach((page, index) => {
+      const card = document.createElement("div");
+      card.className = "page-card";
+      card.dataset.id = page.id;
+      card.draggable = true;
+
+      const num = document.createElement("div");
+      num.className = "page-num";
+      num.textContent = String(index + 1);
+      card.appendChild(num);
+
+      const remove = document.createElement("button");
+      remove.className = "remove-btn";
+      remove.textContent = "✕";
+      remove.title = "Remove page";
+      remove.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        pages = pages.filter((x) => x.id !== page.id);
+        render();
+      });
+      card.appendChild(remove);
+
+      const handle = document.createElement("div");
+      handle.className = "drag-handle";
+      const frame = document.createElement("div");
+      frame.className = "thumb-frame";
+
+      if (page.canvas) {
+        // Clone canvas so we don't move the original (used only once)
+        frame.appendChild(page.canvas);
+      } else {
+        const loading = document.createElement("div");
+        loading.className = "loading";
+        loading.textContent = "Rendering…";
+        frame.appendChild(loading);
+      }
+
+      handle.appendChild(frame);
+      card.appendChild(handle);
+
+      const meta = document.createElement("div");
+      meta.className = "page-meta";
+      meta.textContent = page.fileName + " · p" + (page.pageIndex + 1);
+      card.appendChild(meta);
+
+      card.addEventListener("dragstart", (e) => {
+        dragSourceId = page.id;
+        card.classList.add("dragging");
+        e.dataTransfer.effectAllowed = "move";
+        try { e.dataTransfer.setData("text/plain", page.id); } catch (_) {}
+      });
+
+      card.addEventListener("dragend", () => {
+        dragSourceId = null;
+        card.classList.remove("dragging");
+        grid.querySelectorAll(".page-card").forEach((c) =>
+          c.classList.remove("drop-target")
+        );
+      });
+
+      card.addEventListener("dragover", (e) => {
+        if (!dragSourceId || dragSourceId === page.id) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "move";
+        card.classList.add("drop-target");
+      });
+
+      card.addEventListener("dragleave", () => {
+        card.classList.remove("drop-target");
+      });
+
+      card.addEventListener("drop", (e) => {
+        e.preventDefault();
+        card.classList.remove("drop-target");
+        if (!dragSourceId || dragSourceId === page.id) return;
+
+        const fromIdx = pages.findIndex((p) => p.id === dragSourceId);
+        const toIdx = pages.findIndex((p) => p.id === page.id);
+        if (fromIdx === -1 || toIdx === -1) return;
+
+        const [moved] = pages.splice(fromIdx, 1);
+        pages.splice(toIdx, 0, moved);
+        dragSourceId = null;
+        render();
+      });
+
+      grid.appendChild(card);
+    });
+
+    clearBtn.disabled = pages.length === 0;
+    mergeBtn.disabled = pages.length === 0;
+    mergeBtn.textContent = pages.length
+      ? "Merge " + pages.length + " page" + (pages.length === 1 ? "" : "s")
+      : "Merge";
+  }
+
+  // --- Merge & download ---
+  async function mergeAndDownload() {
+    if (!pages.length) return;
+
+    const originalLabel = mergeBtn.textContent;
+    mergeBtn.disabled = true;
+    mergeBtn.textContent = "Merging…";
+
+    try {
+      const mergedPdf = await PDFDocument.create();
+      const cache = new Map();
+
+      for (const page of pages) {
+        let srcDoc = cache.get(page.fileName);
+        if (!srcDoc) {
+          srcDoc = await PDFDocument.load(page.pdfBytes, { ignoreEncryption: true });
+          cache.set(page.fileName, srcDoc);
+        }
+        const [copied] = await mergedPdf.copyPages(srcDoc, [page.pageIndex]);
+        mergedPdf.addPage(copied);
+      }
+
+      const bytes = await mergedPdf.save();
+      const blob = new Blob([bytes], { type: "application/pdf" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = sanitizeFilename(filenameInput.value) + ".pdf";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 3000);
+    } catch (err) {
+      console.error("Merge failed", err);
+      showError("Merge failed: " + err.message);
+    } finally {
+      mergeBtn.disabled = pages.length === 0;
+      mergeBtn.textContent = pages.length
+        ? "Merge " + pages.length + " page" + (pages.length === 1 ? "" : "s")
+        : originalLabel;
+    }
+  }
+
+  // --- Events ---
+  fileInput.addEventListener("change", (e) => {
+    if (e.target.files && e.target.files.length) {
+      handleFiles(e.target.files);
+      e.target.value = "";
+    }
+  });
+
+  dropzone.addEventListener("dragover", (e) => {
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "copy";
+    dropzone.classList.add("drag");
+  });
+  dropzone.addEventListener("dragleave", () => dropzone.classList.remove("drag"));
+  dropzone.addEventListener("drop", (e) => {
+    e.preventDefault();
+    dropzone.classList.remove("drag");
+    if (e.dataTransfer.files && e.dataTransfer.files.length) {
+      handleFiles(e.dataTransfer.files);
+    }
+  });
+
+  clearBtn.addEventListener("click", () => {
+    pages = [];
+    render();
+  });
+
+  mergeBtn.addEventListener("click", mergeAndDownload);
+
+  // Enter in filename input triggers merge (nice UX)
+  filenameInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && pages.length) {
+      e.preventDefault();
+      mergeAndDownload();
+    }
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>
